@@ -15,12 +15,14 @@
 package tuf
 
 import (
+	"context"
 	"embed"
 	"math"
 	"os"
 	"path/filepath"
 
 	"github.com/sigstore/sigstore-go/pkg/util"
+	"github.com/sigstore/sigstore/pkg/httpretry"
 	"github.com/theupdateframework/go-tuf/v2/metadata/fetcher"
 )
 
@@ -28,8 +30,9 @@ import (
 var embeddedRepo embed.FS
 
 const (
-	DefaultMirror = "https://tuf-repo-cdn.sigstore.dev"
-	StagingMirror = "https://tuf-repo-cdn.sigstage.dev"
+	DefaultMirror    = "https://tuf-repo-cdn.sigstore.dev"
+	StagingMirror    = "https://tuf-repo-cdn.sigstage.dev"
+	StagingPQCMirror = "https://tuf.v2.sigstage.dev"
 
 	// The following caching values can be used for the CacheValidity option
 	NoCache  = 0
@@ -68,6 +71,14 @@ type Options struct {
 	DisableConsistentSnapshot bool
 	// Fetcher is the metadata fetcher
 	Fetcher fetcher.Fetcher
+	// Context is the context for TUF background tasks
+	Context context.Context
+}
+
+// WithContext sets the context for TUF background tasks
+func (o *Options) WithContext(ctx context.Context) *Options {
+	o.Context = ctx
+	return o
 }
 
 // WithCacheValidity sets the cache validity period in days
@@ -131,11 +142,16 @@ func DefaultOptions() *Options {
 	}
 	opts.CachePath = filepath.Join(home, ".sigstore", "root")
 	opts.RepositoryBaseURL = DefaultMirror
-	fetcher := fetcher.NewDefaultFetcher()
-	fetcher.SetHTTPUserAgent(util.ConstructUserAgent())
-	opts.Fetcher = fetcher
+	opts.Fetcher = newDefaultFetcher()
 
 	return &opts
+}
+
+func newDefaultFetcher() fetcher.Fetcher {
+	defaultFetcher := fetcher.NewDefaultFetcher()
+	defaultFetcher.SetHTTPUserAgent(util.ConstructUserAgent())
+	defaultFetcher.SetHTTPClient(httpretry.NewClient())
+	return defaultFetcher
 }
 
 // DefaultRoot returns the root.json for the public good instance
@@ -162,6 +178,25 @@ func StagingRoot() []byte {
 	// The embed file system always uses forward slashes as path separators,
 	// even on Windows
 	p := "repository/staging_root.json"
+
+	b, err := embeddedRepo.ReadFile(p)
+	if err != nil {
+		// This should never happen.
+		// ReadFile from an embedded FS will never fail as long as
+		// the path is correct. If it fails, it would mean
+		// that the binary is not assembled as it should, and there
+		// is no way to recover from that.
+		panic(err)
+	}
+
+	return b
+}
+
+// StagingPQCRoot returns the root.json for the PQC staging instance
+func StagingPQCRoot() []byte {
+	// The embed file system always uses forward slashes as path separators,
+	// even on Windows
+	p := "repository/pqc_staging_root.json"
 
 	b, err := embeddedRepo.ReadFile(p)
 	if err != nil {
